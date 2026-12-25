@@ -6,6 +6,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from sentinellog.analytics import load_metrics_file, score_matrix
+from sentinellog.detectors import default_detectors, run_detectors
 from sentinellog.exceptions import InvalidThresholdError, SentinelLogError
 from sentinellog.log_generator import generate_dataset
 from sentinellog.parser import (
@@ -38,6 +40,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--log-dir", type=Path, default=Path("sample_data"))
     p_scan.add_argument("--whitelist", type=Path, default=Path("sample_data/whitelist.txt"))
     p_scan.add_argument("--blacklist", type=Path, default=Path("sample_data/blacklist.txt"))
+    p_scan.add_argument(
+        "--metrics",
+        type=Path,
+        default=None,
+        help="Path to traffic_metrics.csv for NumPy anomaly scoring (defaults to <log-dir>/traffic_metrics.csv)",
+    )
+    p_scan.add_argument(
+        "--percentile",
+        type=float,
+        default=95.0,
+        help="Top-percentile cutoff for NumPy anomaly outliers (0-100, default: 95)",
+    )
     p_scan.add_argument("--window", type=int, default=60, help="Window size in seconds")
     p_scan.add_argument("--workers", type=int, default=1, help="Parallel worker processes (Lab 10)")
     p_scan.add_argument(
@@ -89,8 +103,7 @@ def handle_scan(args: argparse.Namespace) -> int:
     parsed_count = 0
     window_count = 0
     malformed_errors: list[str] = []
-    flagged_ips: set[str] = set()
-    suspicious_preview: list[tuple[str, str, float]] = []
+    incidents: list[dict] = []
 
     # NOTE: Member 3 will replace this sequential loop with ProcessPoolExecutor when workers > 1
     for lf in log_files:
@@ -99,29 +112,50 @@ def handle_scan(args: argparse.Namespace) -> int:
             window_count += 1
             parsed_count += len(bucket)
             win_stats = aggregate_window_stats(bucket)
+            detectors = default_detectors(window_start=win_start.strftime("%Y-%m-%d %H:%M:%S"))
+            incidents.extend(run_detectors(detectors, win_stats))
 
-            # NOTE: Member 2 will plug BaseThreatDetector subclasses + NumPy scoring here.
-            # Temporary heuristic preview so Part 1 can be tested standalone:
-            for ip, rec in win_stats.items():
-                score = rec["err_4xx"] * 3.0 + len(rec["unique_ports"]) * 6.0 + rec["err_5xx"] * 2.5
-                if score >= 35.0:
-                    flagged_ips.add(ip)
-                    suspicious_preview.append((ip, classify_severity(score), round(score, 1)))
-
+    flagged_ips = {inc["ip_address"] for inc in incidents}
     classified = filter_ips_with_sets(flagged_ips, whitelist, blacklist)
+    actionable_incidents = [inc for inc in incidents if inc["ip_address"] in classified["actionable"]]
 
-    print("=== SentinelLog Ingestion Summary (Part 1) ===")
+    print("=== SentinelLog Scan Summary ===")
     print(f"Files scanned       : {len(log_files)}")
     print(f"Valid lines parsed  : {parsed_count}")
     print(f"Malformed skipped   : {len(malformed_errors)}")
     print(f"Time windows ({args.window}s)  : {window_count}")
+    print(f"Incidents detected  : {len(incidents)} ({len(actionable_incidents)} actionable)")
     print(f"Actionable IPs      : {sorted(classified['actionable'])}")
     print(f"Known blacklist hits: {sorted(classified['known_threats'])}")
     print(f"New threat IPs      : {sorted(classified['new_threats'])}")
     for ip in sorted(classified["actionable"]):
+        ip_incidents = [inc for inc in actionable_incidents if inc["ip_address"] == ip]
         scope = "PRIVATE" if is_private_ip(ip) else "EXTERNAL"
-        max_score = max(s for i, _, s in suspicious_preview if i == ip)
-        print(f"  -> {ip:15s} | {scope:8s} | max_preview_score={max_score} ({classify_severity(max_score)})")
+        attack_types = sorted({inc["attack_type"] for inc in ip_incidents})
+        max_score = max(inc["risk_score"] for inc in ip_incidents)
+        print(
+            f"  -> {ip:15s} | {scope:8s} | types={','.join(attack_types)} "
+            f"| max_score={max_score} ({classify_severity(max_score)})"
+        )
+
+    metrics_path = args.metrics if args.metrics is not None else args.log_dir / "traffic_metrics.csv"
+    if metrics_path.exists():
+        metrics = load_metrics_file(metrics_path)
+        analysis = score_matrix(metrics.matrix, percentile=args.percentile)
+        risk_scores = analysis["risk_scores"]
+        outlier_count = int(analysis["outlier_mask"].sum())
+        print(f"\n=== NumPy Anomaly Analysis ({metrics_path}) ===")
+        print(f"Matrix shape        : {metrics.matrix.shape[0]} rows x {metrics.matrix.shape[1]} features")
+        print(f"Outliers (>={args.percentile:.1f}%)  : {outlier_count}")
+        top_indices = risk_scores.argsort()[::-1][:5]
+        for idx in top_indices:
+            score = round(float(risk_scores[idx]), 2)
+            print(
+                f"  -> {metrics.ips[idx]:15s} | {metrics.windows[idx]} "
+                f"| score={score:6.2f} ({classify_severity(score)})"
+            )
+    elif args.metrics is not None:
+        raise FileNotFoundError(f"Metrics file not found: {metrics_path}")
 
     if malformed_errors:
         print(f"\nSample skipped error: {malformed_errors[0]}")

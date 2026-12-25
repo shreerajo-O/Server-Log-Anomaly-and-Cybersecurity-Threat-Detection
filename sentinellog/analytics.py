@@ -1,9 +1,13 @@
 # 2D vectorized numpy
 import csv
-import time
 from dataclasses import dataclass
+from pathlib import Path
 import numpy as np
-from sentinellog.exceptions import *
+from sentinellog.exceptions import (
+    InvalidCSVMatrixError,
+    InvalidThresholdError,
+    MissingColumnError,
+)
 
 FEATURE_COLUMNS = (
     "total_requests",
@@ -22,6 +26,7 @@ class MetricsMatrix:
     matrix: object
 
 def load_metrics_file(csv_path):
+    csv_path = Path(csv_path)
     if not csv_path.exists():
         raise FileNotFoundError("Metrics csv file not found")
     with open(csv_path,"r") as fh:

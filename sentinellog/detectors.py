@@ -1,4 +1,4 @@
-#"OOP threat detectors using ABC, inheritance, and polymorphism (Labs 6, 7 & 8)
+# OOP threat detectors using ABC, inheritance, and polymorphism (Labs 6, 7 & 8)
 
 from abc import ABC, abstractmethod
 from datetime import datetime
