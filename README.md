@@ -23,17 +23,7 @@ sample_data/
   traffic_metrics.csv        # Generated 912-row metrics matrix
   whitelist.txt              # Trusted internal IPs
   blacklist.txt              # Known hostile IPs
-tests/
-  test_parser.py
-  test_analytics.py
-  test_detectors.py
-  test_scoring.py
-  test_db.py
-  test_engine.py
-  test_ui.py
 ```
-
-> **Note:** Generated `.log` files (`sample_data/*.log`), `sentinellog.db`, and `sentinellog_nosql.json` are gitignored. Run `python main.py generate` (or `run-all`) once after cloning to create `sample_data/server_node1..4.log`.
 
 ---
 

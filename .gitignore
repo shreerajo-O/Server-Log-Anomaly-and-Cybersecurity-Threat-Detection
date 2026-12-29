@@ -7,3 +7,7 @@ __pycache__/
 sentinellog_nosql.json
 *.nosql.json
 *.tmp
+*.docx
+~$*
+.github/modernize/
+sentinellog/.github/modernize/
